@@ -1,0 +1,352 @@
+---
+title: "project"
+author: "Sristi Srinivasan"
+date: "2025-04-23"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r prob2}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(stringr)
+
+netflix_titles <- read.csv("C:/Users/SRIST/Downloads/archive/netflix_titles.csv", stringsAsFactors = FALSE)
+imdb_data <- read.csv("C:/Users/SRIST/Downloads/archive (1)/Netflix TV Shows and Movies.csv", stringsAsFactors = FALSE)
+
+netflix_clean <- netflix_titles %>%
+  filter(!is.na(listed_in)) %>%
+  mutate(genre = str_split(listed_in, ",\\s*")) %>%
+  unnest(genre) %>%
+  mutate(genre = str_trim(genre))
+
+genre_counts <- netflix_clean %>%
+  group_by(type, genre) %>%
+  summarise(count = n(), .groups = 'drop')
+
+genre_wide <- genre_counts %>%
+  pivot_wider(names_from = type, values_from = count, values_fill = 0)
+
+library(tibble)
+
+genre_table <- netflix_clean %>%
+  count(type, genre) %>%
+  pivot_wider(names_from = type, values_from = n, values_fill = 0) %>%
+  tibble::column_to_rownames("genre")
+
+chisq.test(as.matrix(genre_table))
+
+chi_test_result <- chisq.test(as.matrix(genre_table))
+
+chi_test_result
+
+top_genres_tv <- netflix_clean %>%
+  filter(type == "TV Show") %>%
+  count(genre, sort = TRUE)
+
+top_genres_movies <- netflix_clean %>%
+  filter(type == "Movie") %>%
+  count(genre, sort = TRUE)
+
+# Visualizations (optional)
+ggplot(top_genres_tv[1:10,], aes(x = reorder(genre, n), y = n)) +
+  geom_bar(stat = "identity", fill = "#03bfc4") +
+  coord_flip() +
+  labs(title = "Top 10 TV Show Genres on Netflix", x = "Genre", y = "Count")
+
+ggplot(top_genres_movies[1:10,], aes(x = reorder(genre, n), y = n)) +
+  geom_bar(stat = "identity", fill = "#e66bf3") +
+  coord_flip() +
+  labs(title = "Top 10 Movie Genres on Netflix", x = "Genre", y = "Count")
+```
+```{r}
+library(tidyverse)
+
+netflix_shows <- read.csv("C:/Users/SRIST/Downloads/archive/netflix_titles.csv", stringsAsFactors = FALSE)
+netflix_imdb <- read.csv("C:/Users/SRIST/Downloads/archive (1)/Netflix TV Shows and Movies.csv", stringsAsFactors = FALSE)
+
+shows_clean <- netflix_shows %>%
+  select(show_id, type, title, rating, listed_in) %>%
+  filter(!is.na(rating), rating != "") %>%
+  mutate(rating = str_trim(rating)) %>%
+  filter(!grepl("^[0-9]+\\s*min$", rating))
+
+age_group_distribution <- shows_clean %>%
+  count(rating, sort = TRUE) %>%
+  mutate(percentage = n / sum(n) * 100)
+
+ggplot(age_group_distribution, aes(x = reorder(rating, -percentage), y = percentage, fill = rating)) +
+  geom_col(show.legend = FALSE) +
+  labs(title = "Distribution of Netflix Content by Age Rating",
+       x = "Age Rating", y = "Percentage of Total Content") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))  # Rotate x-axis labels for clarity
+
+genre_age_relation <- shows_clean %>%
+  separate_rows(listed_in, sep = ",") %>%
+  mutate(listed_in = str_trim(listed_in)) %>%
+  count(listed_in, rating, sort = TRUE) %>%
+  group_by(listed_in) %>%
+  mutate(percent_by_genre = n / sum(n) * 100) %>%
+  ungroup()
+
+top_genres <- genre_age_relation %>%
+  count(listed_in, sort = TRUE) %>%
+  top_n(6, n) %>%
+  pull(listed_in)
+
+filtered_genre_age <- genre_age_relation %>%
+  filter(listed_in %in% top_genres)
+
+ggplot(filtered_genre_age, aes(x = rating, y = percent_by_genre, fill = rating)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~ listed_in, scales = "free_y") +
+  labs(title = "Age Rating Distribution Across Top Genres",
+       x = "Age Rating", y = "Percentage within Genre") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+
+```{r prob4}
+library(dplyr)
+library(stringr)
+library(tidytext)
+
+# Make sure title_length is available
+netflix_clean <- netflix_clean %>%
+  mutate(title_length = nchar(title))
+
+# -------------------------------
+# Q1: Genre impact on title keywords
+# -------------------------------
+genre_keywords <- netflix_clean %>%
+  unnest_tokens(word, title) %>%
+  filter(!word %in% c("the", "a", "and", "of", "in", "to", "for", "on", "at", "with", "by", "from", "is")) %>%
+  count(listed_in, word, sort = TRUE) %>%
+  group_by(listed_in) %>%
+  slice_max(n, n = 5)  # Top 5 keywords per genre
+
+# -------------------------------
+# Q2: Emotional language vs rating
+# -------------------------------
+# Use simplified positive/negative word lists
+positive_words <- c("love", "great", "good", "excellent", "fun", "happy", "awesome", "wonderful")
+negative_words <- c("murder", "death", "sad", "bad", "terrible", "kill", "dark", "evil")
+
+desc_sentiment <- netflix_clean %>%
+  mutate(
+    pos_count = str_count(tolower(description), paste(positive_words, collapse = "|")),
+    neg_count = str_count(tolower(description), paste(negative_words, collapse = "|")),
+    sentiment_score = pos_count - neg_count
+  )
+
+# Correlation: sentiment vs IMDB score
+cor_sentiment_rating <- cor(desc_sentiment$sentiment_score, desc_sentiment$imdb_score, use = "complete.obs")
+
+# -------------------------------
+# Q3: Positive tone over time
+# -------------------------------
+yearly_sentiment <- desc_sentiment %>%
+  group_by(release_year.x) %>%
+  summarise(
+    avg_sentiment = mean(sentiment_score, na.rm = TRUE),
+    avg_rating = mean(imdb_score, na.rm = TRUE)
+  )
+
+# Correlation: does higher sentiment by year match higher ratings?
+cor_sentiment_over_time <- cor(yearly_sentiment$avg_sentiment, yearly_sentiment$avg_rating, use = "complete.obs")
+
+# -------------------------------
+# Q4: Title length vs IMDB ratings and votes
+# -------------------------------
+cor_title_score <- cor(netflix_clean$title_length, netflix_clean$imdb_score, use = "complete.obs")
+cor_title_votes <- cor(netflix_clean$title_length, netflix_clean$imdb_votes, use = "complete.obs")
+
+# -------------------------------
+# Print answers
+# -------------------------------
+list(
+  top_keywords_by_genre = genre_keywords,
+  sentiment_vs_rating_correlation = cor_sentiment_rating,
+  sentiment_trend_vs_rating_over_time = cor_sentiment_over_time,
+  title_length_vs_score = cor_title_score,
+  title_length_vs_votes = cor_title_votes
+)
+
+```
+
+```{r prob4}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(readr)
+
+netflix <- read.csv("C:/Users/SRIST/Downloads/archive/netflix_titles.csv")
+
+tv_shows <- netflix %>%
+  filter(type == "TV Show", !is.na(country), !is.na(listed_in)) %>%
+  separate_rows(listed_in, sep = ", ") %>%
+  separate_rows(country, sep = ", ") %>%
+  mutate(
+    country = trimws(country),
+    genre = trimws(listed_in)
+  )
+
+tv_genre_countries <- tv_shows %>%
+  group_by(genre) %>%
+  summarise(
+    num_countries = n_distinct(country),
+    countries = paste(sort(unique(country)), collapse = ", "),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(num_countries))
+
+
+library(ggplot2)
+
+ggplot(tv_genre_countries %>% top_n(15, num_countries), 
+       aes(x = reorder(genre, num_countries), y = num_countries)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Top 15 TV Show Genres by Country Reach",
+       x = "TV Genre", y = "Number of Countries") +
+  theme_minimal()
+
+```
+
+
+```{r prob4}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(ggplot2)
+
+netflix <- read.csv("C:/Users/SRIST/Downloads/archive/netflix_titles.csv")
+
+tv_shows <- netflix %>%
+  filter(type == "TV Show", !is.na(country), country != "", !is.na(listed_in)) %>%
+  separate_rows(listed_in, sep = ", ") %>%
+  separate_rows(country, sep = ", ") %>%
+  mutate(
+    country = trimws(country),
+    genre = trimws(listed_in)
+  ) %>%
+  filter(country != "")
+
+top_countries <- tv_shows %>%
+  group_by(country) %>%
+  summarise(num_shows = n_distinct(title), .groups = "drop") %>%
+  arrange(desc(num_shows)) %>%
+  slice_head(n = 5)
+
+print(top_countries)
+
+ggplot(top_countries, aes(x = reorder(country, num_shows), y = num_shows)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Top 5 Countries Dominating Netflix (by TV Shows)",
+    x = "Country", 
+    y = "Number of TV Shows"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 12),
+    axis.text.x = element_text(size = 12),
+    plot.title = element_text(hjust = 0.5)
+  )
+
+
+
+movies <- netflix %>%
+  filter(type == "Movie", !is.na(country), country != "", !is.na(listed_in)) %>%
+  separate_rows(listed_in, sep = ", ") %>%
+  separate_rows(country, sep = ", ") %>%
+  mutate(
+    country = trimws(country),
+    genre = trimws(listed_in)
+  ) %>%
+  filter(country != "")
+
+top_countries_movies <- movies %>%
+  group_by(country) %>%
+  summarise(num_movies = n_distinct(title), .groups = "drop") %>%
+  arrange(desc(num_movies)) %>%
+  slice_head(n = 5)
+
+print(top_countries_movies)
+
+ggplot(top_countries_movies, aes(x = reorder(country, num_movies), y = num_movies)) +
+  geom_bar(stat = "identity", fill = "tomato") +
+  coord_flip() +
+  labs(
+    title = "Top 5 Countries Dominating Netflix (by Movies)",
+    x = "Country", 
+    y = "Number of Movies"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 12),
+    axis.text.x = element_text(size = 12),
+    plot.title = element_text(hjust = 0.5)
+  )
+
+```
+
+```{r prob4cont}
+
+library(dplyr)
+library(tidyr)
+library(readr)
+library(ggplot2)
+install.packages("tidytext")
+library(tidytext)
+
+netflix <- read.csv("C:/Users/SRIST/Downloads/archive/netflix_titles.csv")
+
+tv_shows <- netflix %>%
+  filter(type == "TV Show", !is.na(country), country != "", !is.na(listed_in)) %>%
+  separate_rows(listed_in, sep = ", ") %>%
+  separate_rows(country, sep = ", ") %>%
+  mutate(
+    country = trimws(country),
+    genre = trimws(listed_in)
+  ) %>%
+  filter(country != "")
+
+top_countries <- tv_shows %>%
+  group_by(country) %>%
+  summarise(num_shows = n_distinct(title), .groups = "drop") %>%
+  arrange(desc(num_shows)) %>%
+  slice_head(n = 5)
+
+tv_top_countries <- tv_shows %>%
+  filter(country %in% top_countries$country)
+
+genre_by_country <- tv_top_countries %>%
+  group_by(country, genre) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  arrange(country, desc(count))
+
+print(genre_by_country)
+
+library(ggplot2)
+top_genres_plot_data <- genre_by_country %>%
+  group_by(country) %>%
+  slice_max(order_by = count, n = 5)
+
+ggplot(top_genres_plot_data, aes(x = reorder_within(genre, count, country), y = count, fill = country)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~country, scales = "free_y") +
+  scale_x_reordered() +
+  coord_flip() +
+  labs(title = "Top 5 Genres in Top 5 Netflix Countries (TV Shows)",
+       x = "Genre", y = "Number of TV Shows") +
+  theme_minimal()
+```
